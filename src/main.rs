@@ -13,7 +13,9 @@ async fn main() {
     let token = std::env::var("LOOM_RELAY_TOKEN").unwrap_or_default();
     if let Err(e) = loom_relay::check_token(&token) {
         let mut bytes = [0u8; 16];
-        let _ = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes));
+        if std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes)).is_err() {
+            fail(&e);
+        }
         let fresh: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         fail(&format!("{e}. For example: LOOM_RELAY_TOKEN={fresh} loom-relay"));
     }

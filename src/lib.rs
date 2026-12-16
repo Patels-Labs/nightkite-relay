@@ -19,6 +19,7 @@
 //! If either end of a pipe goes away, the other end's stream is reset and stopped, so it notices at once.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::fmt;
 use std::io;
 use std::net::SocketAddr;
@@ -42,11 +43,16 @@ const OK: u8 = b'k';
 /// A client has this long to say who it is, and the relay this long to open a pipe.
 const WAIT: Duration = Duration::from_secs(10);
 const MAX_CONNECTIONS: usize = 1024;
+/// Connections that haven't said who they are yet, in all and from one address: strangers can't crowd out Macs
+/// and devices that have.
+const MAX_HELLOS: usize = 256;
+const MAX_HELLOS_PER_ADDRESS: usize = 8;
 
-/// A token is what keeps strangers from using your relay to pass their own traffic.
+/// A token is what keeps strangers from using your relay to pass their own traffic. Letters, digits and `-._~`,
+/// so it goes into a pairing link as it is.
 pub fn check_token(token: &str) -> Result<(), String> {
-    if !(16..=255).contains(&token.len()) || !token.bytes().all(|b| b.is_ascii_graphic() && b != b'@') {
-        return Err("the token must be 16 to 255 characters, with no spaces or @".into());
+    if !(16..=255).contains(&token.len()) || !token.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b)) {
+        return Err("the token must be 16 to 255 letters, digits, - . _ or ~".into());
     }
     Ok(())
 }
@@ -101,12 +107,57 @@ struct State {
     macs: Mutex<HashMap<[u8; 32], (u64, quinn::Connection)>>,
     next: AtomicU64,
     connections: AtomicUsize,
+    /// Connections still saying hello, by address.
+    hellos: Mutex<HashMap<IpAddr, usize>>,
+}
+
+/// Counts a connection while it lives, even if its task panics.
+struct Counted<'a>(&'a State);
+impl Drop for Counted<'_> {
+    fn drop(&mut self) {
+        self.0.connections.fetch_sub(1, Relaxed);
+    }
+}
+
+/// Counts a connection, by address, until it has said who it is.
+struct Hello<'a>(&'a State, IpAddr);
+impl Hello<'_> {
+    fn new(s: &State, ip: IpAddr) -> Option<Hello<'_>> {
+        let mut hellos = s.hellos.lock().expect("not poisoned");
+        if hellos.values().sum::<usize>() >= MAX_HELLOS || hellos.get(&ip).copied().unwrap_or(0) >= MAX_HELLOS_PER_ADDRESS {
+            return None;
+        }
+        *hellos.entry(ip).or_default() += 1;
+        Some(Hello(s, ip))
+    }
+}
+impl Drop for Hello<'_> {
+    fn drop(&mut self) {
+        let mut hellos = self.0.hellos.lock().expect("not poisoned");
+        if let Some(n) = hellos.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                hellos.remove(&self.1);
+            }
+        }
+    }
 }
 
 /// Serves on `endpoint` (made with [`server_config`]) until it's closed.
 pub async fn serve(endpoint: quinn::Endpoint, token: String) {
-    let state = Arc::new(State { token: token.into_bytes(), macs: Mutex::default(), next: AtomicU64::new(0), connections: AtomicUsize::new(0) });
+    let state = Arc::new(State {
+        token: token.into_bytes(),
+        macs: Mutex::default(),
+        next: AtomicU64::new(0),
+        connections: AtomicUsize::new(0),
+        hellos: Mutex::default(),
+    });
     while let Some(incoming) = endpoint.accept().await {
+        // A forged source address can't get past this: the client has to echo a token sent to that address.
+        if !incoming.remote_address_validated() {
+            let _ = incoming.retry();
+            continue;
+        }
         if state.connections.load(Relaxed) >= MAX_CONNECTIONS {
             incoming.refuse();
             continue;
@@ -114,8 +165,8 @@ pub async fn serve(endpoint: quinn::Endpoint, token: String) {
         state.connections.fetch_add(1, Relaxed);
         let s = state.clone();
         tokio::spawn(async move {
+            let _counted = Counted(&s);
             let _ = client(incoming, &s).await;
-            s.connections.fetch_sub(1, Relaxed);
         });
     }
 }
@@ -126,6 +177,10 @@ fn refuse(conn: &quinn::Connection, why: &'static str) -> io::Error {
 }
 
 async fn client(incoming: quinn::Incoming, s: &State) -> io::Result<()> {
+    let Some(hello_counted) = Hello::new(s, incoming.remote_address().ip()) else {
+        incoming.refuse();
+        return Ok(());
+    };
     let conn = tokio::time::timeout(WAIT, incoming).await.map_err(io::Error::other)?.map_err(io::Error::other)?;
     let hello = async {
         let (mut tx, mut rx) = conn.accept_bi().await.map_err(io::Error::other)?;
@@ -151,6 +206,7 @@ async fn client(incoming: quinn::Incoming, s: &State) -> io::Result<()> {
         Ok(r) => r?,
         Err(_) => return Err(refuse(&conn, "slow")),
     };
+    drop(hello_counted);
     match role {
         MAC => mac(conn, tx, rx, label, s).await,
         _ => device(conn, tx, rx, label, s).await,
@@ -198,7 +254,16 @@ async fn device(conn: quinn::Connection, mut tx: SendStream, rx: RecvStream, lab
     let Some(mac) = mac else { return Err(refuse(&conn, "offline")) };
     let Ok(Ok((mac_tx, mac_rx))) = tokio::time::timeout(WAIT, mac.open_bi()).await else { return Err(refuse(&conn, "offline")) };
     tx.write_all(&[OK]).await?;
-    if splice(rx, tx, mac_rx, mac_tx).await {
+    // Either end gone while the other is quiet: the device's connection closing (even after it finished sending),
+    // or the Mac stopping its side.
+    let mac_stopped = mac_tx.stopped();
+    let gone = async {
+        tokio::select! {
+            _ = conn.closed() => {}
+            r = mac_stopped => if let Ok(None) = r { std::future::pending::<()>().await }, // finished, not stopped
+        }
+    };
+    if splice(rx, tx, mac_rx, mac_tx, gone).await {
         // Both finished; let the device close, so the last bytes aren't cut off.
         let _ = tokio::time::timeout(WAIT, conn.closed()).await;
     } else {
@@ -208,9 +273,11 @@ async fn device(conn: quinn::Connection, mut tx: SendStream, rx: RecvStream, lab
 }
 
 /// Copies both ways until both ends finish. If either fails (its connection dropped, or it reset or stopped the
-/// stream), both are cut, so each end learns at once that the other has gone. Copies wait on the far end's flow
-/// control, so nothing piles up here.
-async fn splice(mut device_rx: RecvStream, mut device_tx: SendStream, mut mac_rx: RecvStream, mut mac_tx: SendStream) -> bool {
+/// stream), or `gone` resolves, both are cut, so each end learns at once that the other has gone. Copies wait on the
+/// far end's flow control, so nothing piles up here.
+/// ponytail: no idle limit on a pipe; one that holds a connection open with keep-alives needs the token, and a pipe
+/// with nothing to say is what a watching phone looks like. Add one if token holders abuse it.
+async fn splice(mut device_rx: RecvStream, mut device_tx: SendStream, mut mac_rx: RecvStream, mut mac_tx: SendStream, gone: impl Future<Output = ()>) -> bool {
     let up = async {
         tokio::io::copy(&mut device_rx, &mut mac_tx).await?;
         mac_tx.finish().map_err(io::Error::other)
@@ -219,7 +286,11 @@ async fn splice(mut device_rx: RecvStream, mut device_tx: SendStream, mut mac_rx
         tokio::io::copy(&mut mac_rx, &mut device_tx).await?;
         device_tx.finish().map_err(io::Error::other)
     };
-    if tokio::try_join!(up, down).is_ok() {
+    let clean = tokio::select! {
+        r = async { tokio::try_join!(up, down) } => r.is_ok(),
+        _ = gone => false,
+    };
+    if clean {
         return true;
     }
     let _ = mac_tx.reset(0u32.into());
@@ -247,9 +318,13 @@ pub fn server_config() -> io::Result<quinn::ServerConfig> {
     Ok(config)
 }
 
-/// A peer that went away is noticed within 25 s; keep-alives hold NAT mappings open meanwhile.
+/// A peer that went away is noticed within 25 s; keep-alives hold NAT mappings open meanwhile. Small receive windows
+/// and no datagrams, so a stranger can make the relay hold little memory (a quarter megabyte at most per connection).
 fn transport() -> quinn::TransportConfig {
     let mut t = quinn::TransportConfig::default();
+    t.datagram_receive_buffer_size(None);
+    t.stream_receive_window((256u32 << 10).into());
+    t.receive_window((256u32 << 10).into());
     t.keep_alive_interval(Some(Duration::from_secs(10)));
     t.max_idle_timeout(Some(Duration::from_secs(25).try_into().expect("in range")));
     t.max_concurrent_uni_streams(0u8.into());
@@ -290,7 +365,7 @@ pub async fn register(server: &Server, private: &[u8]) -> io::Result<Registered>
         answer(&mut rx).await?;
         io::Result::Ok((tx, rx))
     };
-    let (tx, rx) = why(&conn, hello.await).await?;
+    let (tx, rx) = why(&conn, timed(hello).await).await?;
     Ok(Registered { conn, _hold: (endpoint, tx, rx) })
 }
 
@@ -312,8 +387,12 @@ pub async fn join(server: &Server, mac: &[u8; 32]) -> io::Result<Pipe> {
         answer(&mut rx).await?;
         io::Result::Ok((tx, rx))
     };
-    let (tx, rx) = why(&conn, hello.await).await?;
+    let (tx, rx) = why(&conn, timed(hello).await).await?;
     Ok(Pipe { conn, tx, rx, _endpoint: endpoint })
+}
+
+async fn timed<T>(hello: impl Future<Output = io::Result<T>>) -> io::Result<T> {
+    tokio::time::timeout(WAIT, hello).await.unwrap_or_else(|_| Err(io::Error::other("the relay didn't answer")))
 }
 
 /// A failure while saying hello is usually the relay closing the connection: its reason (`token`, `offline`, ...)
@@ -321,7 +400,10 @@ pub async fn join(server: &Server, mac: &[u8; 32]) -> io::Result<Pipe> {
 async fn why<T>(conn: &quinn::Connection, r: io::Result<T>) -> io::Result<T> {
     let Err(e) = r else { return r };
     match tokio::time::timeout(Duration::from_secs(1), conn.closed()).await {
-        Ok(quinn::ConnectionError::ApplicationClosed(c)) => Err(io::Error::other(String::from_utf8_lossy(&c.reason).into_owned())),
+        // Shown to people: keep a hostile relay's words short and plain.
+        Ok(quinn::ConnectionError::ApplicationClosed(c)) => {
+            Err(io::Error::other(String::from_utf8_lossy(&c.reason).chars().filter(|c| !c.is_control()).take(60).collect::<String>()))
+        }
         _ => Err(e),
     }
 }
@@ -383,6 +465,9 @@ async fn recv_msg<R: AsyncRead + Unpin>(r: &mut R) -> io::Result<Vec<u8>> {
 }
 
 /// Accepts any certificate: the relay's is self-signed, and nothing it carries depends on it.
+/// ponytail: so someone on the path can read the token (and use your relay) or hold a Mac's place (which they could
+/// do by dropping its packets anyway); they still can't read or change anything. Pin the relay's certificate in
+/// the address if that matters.
 #[derive(Debug)]
 struct AnyCert;
 
@@ -421,5 +506,6 @@ mod tests {
         assert!("relay.example.com".parse::<Server>().is_err(), "no token");
         assert!(format!("{t}@bad host").parse::<Server>().is_err());
         assert!(format!("{t}@host:port").parse::<Server>().is_err());
+        assert!("0123456789abcdef#x@host".parse::<Server>().is_err(), "nothing a link would have to escape");
     }
 }

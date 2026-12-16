@@ -100,6 +100,15 @@ async fn when_one_end_goes_the_other_hears_at_once() {
     pipe.conn.close(0u32.into(), b"gone");
     assert!(soon(tx.stopped()).await.is_ok_and(|c| c.is_some()), "stopped by the relay");
 
+    // A device that finished sending, then vanished: noticed too, though nothing is left to read from it.
+    let mut pipe = join(&server, &key(&mac)).await.unwrap();
+    pipe.tx.write_all(b"P").await.unwrap();
+    pipe.tx.finish().unwrap();
+    let (tx, mut rx) = soon(reg.conn.accept_bi()).await.unwrap();
+    assert_eq!(soon(rx.read_to_end(8)).await.unwrap(), b"P");
+    pipe.conn.close(0u32.into(), b"gone");
+    assert!(soon(tx.stopped()).await.is_ok_and(|c| c.is_some()), "stopped by the relay");
+
     // A Mac that drops a device: the device's read fails rather than hanging.
     let mut pipe = join(&server, &key(&mac)).await.unwrap();
     pipe.tx.write_all(b"C").await.unwrap();
