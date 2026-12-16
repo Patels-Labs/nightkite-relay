@@ -1,0 +1,15 @@
+[package]
+name = "loom-relay"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Joins a Loom Mac and its paired devices when they can't reach each other directly. Sees only sealed bytes; stores nothing."
+repository = "https://github.com/Patels-Labs/loom-relay"
+publish = false
+
+[dependencies]
+quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "ring"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std"] }
+snow = { version = "0.10.3", default-features = false, features = ["std", "default-resolver", "use-chacha20poly1305", "use-blake2", "use-curve25519", "use-getrandom"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "io-util", "macros", "time", "sync"] }
