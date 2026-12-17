@@ -1,13 +1,14 @@
 //! `loom-relay`: set `LOOM_RELAY_TOKEN` (any 16+ characters; it keeps strangers off your server) and run it on a
-//! machine your Mac and phone can both reach. `LOOM_RELAY_ADDR` changes where it listens (UDP, default 0.0.0.0:7348).
+//! machine your Mac and phone can both reach. `LOOM_RELAY_ADDR` changes where it listens (UDP, default 0.0.0.0:7348; an address or a name, with a port).
 
 use std::io::Read;
-use std::net::SocketAddr;
+use std::net::{SocketAddr, ToSocketAddrs};
 
 #[tokio::main]
 async fn main() {
     let addr: SocketAddr = match std::env::var("LOOM_RELAY_ADDR") {
-        Ok(a) => a.parse().unwrap_or_else(|_| fail(&format!("LOOM_RELAY_ADDR isn't an address and port: {a}"))),
+        // An address and port, or a name and port (Fly's `fly-global-services:7348`).
+        Ok(a) => a.to_socket_addrs().ok().and_then(|mut all| all.next()).unwrap_or_else(|| fail(&format!("LOOM_RELAY_ADDR isn't an address and port: {a}"))),
         Err(_) => SocketAddr::from(([0, 0, 0, 0], loom_relay::DEFAULT_PORT)),
     };
     let token = std::env::var("LOOM_RELAY_TOKEN").unwrap_or_default();
