@@ -23,6 +23,8 @@ In Loom, Settings → Relay → Relay server: <token>@<this machine's address>:7
 
 The token keeps strangers from using your server for their own traffic. It doesn't protect what you send; Noise does that.
 
+The relay makes a new self-signed certificate each time it starts, and Loom doesn't check it. Someone who can intercept the connection between your devices and the server could learn the token and use your relay for their own traffic. They still couldn't read or change anything you send, because Noise authenticates both ends. Pinning the certificate is planned. Until then, if you think the token has leaked, change it.
+
 ## Deploy it
 
 Any machine with a public address and **inbound UDP** works: a small VPS, a Raspberry Pi with the port forwarded, a box you already have. Hosts that only pass HTTP or TCP (Cloud Run, Heroku, most serverless) can't carry it: it speaks QUIC, which is UDP.
