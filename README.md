@@ -38,6 +38,63 @@ Its log has a line per event (connections refused and why, Macs registering, dev
 
 The token is in the pairing link and QR code (a device needs it to reach the relay), so share those as you would the token, and change the token if one gets out: set a new one, restart, and re-enter it in Loom.
 
+### Opening the port
+
+The relay needs **UDP 7348 inbound**. TCP doesn't matter. Common setups:
+
+```bash
+sudo ufw allow 7348/udp                                   # Ubuntu, Debian (ufw)
+sudo firewall-cmd --permanent --add-port=7348/udp && sudo firewall-cmd --reload   # Fedora, RHEL (firewalld)
+```
+
+Cloud providers have a firewall of their own in front of the server, which needs the same rule: a security group (AWS), firewall rules (Google Cloud), a firewall (DigitalOcean, Hetzner, Linode). On a home server, forward UDP 7348 on your router to it, and use a dynamic-DNS name if your address changes.
+
+On **Fly.io**, UDP needs a dedicated IPv4 address (`fly ips allocate-v4`), a `[[services]]` entry with `protocol = "udp"` and `internal_port = 7348`, and `LOOM_RELAY_ADDR=fly-global-services:7348`, since Fly delivers UDP to that address.
+
+### Is it working?
+
+Turn on Settings → Relay → "Allow devices to connect" with the address set. Within a few seconds:
+
+- Loom's Relay page says **Connected**.
+- The relay's log (`docker logs loom-relay` or `journalctl -u loom-relay`) shows `mac 1a2b3c4d registered from <your home address>`.
+
+Then, on your phone with Wi-Fi off, open the paired Mac in Loom's app. The log shows `device <phone's address> joined mac 1a2b3c4d`.
+
+| What you see | What it usually means |
+| --- | --- |
+| Loom says "Can't reach it" | UDP 7348 is blocked: by the server's firewall, the provider's firewall, or your router. Or the address or port is wrong. |
+| The log shows `refused … (token)` | The token in Loom doesn't match `LOOM_RELAY_TOKEN`. Paste it again. Spaces count. |
+| The log shows `refused … (offline)` | A device tried to reach a Mac that isn't connected: the Mac is asleep, or Relay is off on it. |
+| The Mac connects, but the phone can't | The phone's network blocks UDP (some hotel, office and mobile networks do). Try another network. |
+| `refused … (full …)` | 1,024 connections at once. Someone has your token: change it. |
+
+### Updating
+
+It keeps no state, so updating is replacing the binary and restarting: `git pull` then `docker build` and `docker run` again, or `cargo build --release`, `install` and `systemctl restart loom-relay`. Macs reconnect by themselves within seconds.
+
+### Setting it up with an AI agent
+
+If you'd rather not do this by hand, give an agent with access to your server (Claude Code, for example) this repository and the prompt below. It covers everything above.
+
+```text
+Set up loom-relay (https://github.com/Patels-Labs/loom-relay) on this server so my Loom app can use it.
+
+1. Install Docker if it isn't installed. If Docker isn't an option, install Rust and use the systemd unit in deploy/
+   instead.
+2. Clone the repository and build it: `docker build -t loom-relay .`
+3. Make a token with `openssl rand -hex 16`. Write it to relay.env as LOOM_RELAY_TOKEN, from
+   deploy/relay.env.example, with permissions 600. Don't print it anywhere else.
+4. Open UDP port 7348 inbound in the server's firewall (ufw or firewalld). Tell me whether my cloud provider also has
+   a firewall or security group that needs the same rule, and how to add it.
+5. Run it: `docker run -d --name loom-relay --restart unless-stopped -p 7348:7348/udp
+   --log-opt max-size=10m --log-opt max-file=3 --env-file relay.env loom-relay`
+6. Check that `docker logs loom-relay` shows "loom-relay listening on UDP".
+7. Finally, tell me the line to paste into Loom's Settings → Relay → Relay server, in the form
+   <token>@<this server's public address>:7348. That is the only place the token should appear.
+```
+
+After it's done, paste that line into Loom and check the Relay page says Connected.
+
 ## How it works
 
 The wire is described at the top of [`src/lib.rs`](src/lib.rs). In short, over QUIC:
