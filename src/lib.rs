@@ -286,9 +286,19 @@ async fn device(conn: quinn::Connection, mut tx: SendStream, rx: RecvStream, lab
     // or the Mac stopping its side.
     let mac_stopped = mac_tx.stopped();
     let gone = async {
-        tokio::select! {
-            _ = conn.closed() => {}
-            r = mac_stopped => if let Ok(None) = r { std::future::pending::<()>().await }, // finished, not stopped
+        let mut mac_stopped = std::pin::pin!(mac_stopped);
+        let mut finished = false;
+        // A loop, not one select: when the Mac's side finishes (rather than stops), the device's connection closing
+        // must still be heard. A single select would wait inside the finished branch and never see it, and the relay
+        // would notice the device had gone only at the idle timeout.
+        loop {
+            tokio::select! {
+                _ = conn.closed() => return,
+                r = &mut mac_stopped, if !finished => match r {
+                    Ok(None) => finished = true, // finished, not stopped: keep listening for the device
+                    _ => return,
+                },
+            }
         }
     };
     if splice(rx, tx, mac_rx, mac_tx, gone).await {
