@@ -21,9 +21,8 @@ fn key(k: &snow::Keypair) -> [u8; 32] {
     k.public.clone().try_into().unwrap()
 }
 
-/// Longer than one keep-alive (10 s): on a loaded machine a connection's close can be dropped, and the relay then
-/// hears of it with the next keep-alive, as it would on a real network. Says which line it was waiting on, so a rare
-/// hang (seen once under a full build, not reproduced in 70 runs) names its step.
+/// Generous, so a loaded machine doesn't fail it, and it says which line it was waiting on: that's how a rare hang
+/// (the relay deaf to a device leaving after the Mac's side finished) was found.
 #[track_caller]
 fn soon<F: Future>(f: F) -> impl Future<Output = F::Output> {
     let at = std::panic::Location::caller();
@@ -111,6 +110,9 @@ async fn when_one_end_goes_the_other_hears_at_once() {
     pipe.tx.finish().unwrap();
     let (tx, mut rx) = soon(reg.conn.accept_bi()).await.unwrap();
     assert_eq!(soon(rx.read_to_end(8)).await.unwrap(), b"P");
+    // Let the relay's finished stream to the Mac be acknowledged before the device goes: the order that once left the
+    // relay deaf to the device leaving (it waited inside the finished branch) until the idle timeout.
+    tokio::time::sleep(Duration::from_millis(300)).await;
     pipe.conn.close(0u32.into(), b"gone");
     assert!(soon(tx.stopped()).await.is_ok_and(|c| c.is_some()), "stopped by the relay");
 
