@@ -24,9 +24,32 @@ async fn main() {
         .unwrap_or_else(|e| fail(&format!("can't listen on {addr}: {e}")));
     let bound = endpoint.local_addr().unwrap_or(addr);
     let port = bound.port();
+    // The token isn't printed: logs are kept by whatever runs this, and the token is the only key to the server.
     println!("loom-relay listening on UDP {bound}.");
-    println!("In Loom, Settings → Relay → Relay server: {token}@<this machine's address>:{port}");
-    loom_relay::serve(endpoint, token).await;
+    println!("In Loom, Settings → Relay → Relay server: <your token>@<this machine's address>:{port}");
+    tokio::select! {
+        () = loom_relay::serve(endpoint.clone(), token) => {}
+        () = stop() => {
+            // Tell everyone at once (Macs reconnect by themselves), rather than leaving them to time out.
+            println!("loom-relay: stopping.");
+            endpoint.close(0u32.into(), b"restarting");
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), endpoint.wait_idle()).await;
+        }
+    }
+}
+
+/// Ctrl-C, or SIGTERM (what `docker stop` and systemd send).
+async fn stop() {
+    #[cfg(unix)]
+    {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("can watch for SIGTERM");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 fn fail(why: &str) -> ! {

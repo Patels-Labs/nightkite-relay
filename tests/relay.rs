@@ -21,8 +21,13 @@ fn key(k: &snow::Keypair) -> [u8; 32] {
     k.public.clone().try_into().unwrap()
 }
 
+/// Longer than one keep-alive (10 s): on a loaded machine a connection's close can be dropped, and the relay then
+/// hears of it with the next keep-alive, as it would on a real network. Says which line it was waiting on, so a rare
+/// hang (seen once under a full build, not reproduced in 70 runs) names its step.
+#[track_caller]
 fn soon<F: Future>(f: F) -> impl Future<Output = F::Output> {
-    async { tokio::time::timeout(Duration::from_secs(5), f).await.expect("took too long") }
+    let at = std::panic::Location::caller();
+    async move { tokio::time::timeout(Duration::from_secs(15), f).await.unwrap_or_else(|_| panic!("took too long, waiting at {at}")) }
 }
 
 #[tokio::test]

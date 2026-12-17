@@ -159,6 +159,7 @@ pub async fn serve(endpoint: quinn::Endpoint, token: String) {
             continue;
         }
         if state.connections.load(Relaxed) >= MAX_CONNECTIONS {
+            now_and_then(format_args!("refused {} (full: {MAX_CONNECTIONS} connections)", incoming.remote_address().ip()));
             incoming.refuse();
             continue;
         }
@@ -171,13 +172,36 @@ pub async fn serve(endpoint: quinn::Endpoint, token: String) {
     }
 }
 
+/// One line per event, to stdout (the service manager keeps it). Never the token; keys only as a short prefix.
+/// A broken stdout loses the line rather than stopping the relay.
+fn log(line: std::fmt::Arguments) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stdout(), "loom-relay: {line}");
+}
+
+/// For refusals that come in floods (the server full, too many hellos): at most one line a second.
+fn now_and_then(line: std::fmt::Arguments) {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    if LAST.swap(now, Relaxed) != now {
+        log(line);
+    }
+}
+
+/// A key as its first four bytes in hex: enough to tell Macs apart in a log, not enough to name one.
+fn short(key: &[u8; 32]) -> String {
+    key[..4].iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn refuse(conn: &quinn::Connection, why: &'static str) -> io::Error {
+    log(format_args!("refused {} ({why})", conn.remote_address().ip()));
     conn.close(1u32.into(), why.as_bytes());
     io::Error::other(why)
 }
 
 async fn client(incoming: quinn::Incoming, s: &State) -> io::Result<()> {
     let Some(hello_counted) = Hello::new(s, incoming.remote_address().ip()) else {
+        now_and_then(format_args!("refused {} (too many saying hello)", incoming.remote_address().ip()));
         incoming.refuse();
         return Ok(());
     };
@@ -232,9 +256,11 @@ async fn prove(tx: &mut SendStream, rx: &mut RecvStream) -> io::Result<[u8; 32]>
 async fn mac(conn: quinn::Connection, mut tx: SendStream, rx: RecvStream, label: [u8; 32], s: &State) -> io::Result<()> {
     let id = s.next.fetch_add(1, Relaxed);
     let older = s.macs.lock().expect("not poisoned").insert(label, (id, conn.clone()));
+    let again = older.is_some();
     if let Some((_, older)) = older {
         older.close(2u32.into(), b"replaced");
     }
+    log(format_args!("mac {} {} from {}", short(&label), if again { "re-registered" } else { "registered" }, conn.remote_address().ip()));
     let held = async {
         tx.write_all(&[OK]).await?;
         conn.closed().await;
@@ -244,6 +270,7 @@ async fn mac(conn: quinn::Connection, mut tx: SendStream, rx: RecvStream, label:
     let mut macs = s.macs.lock().expect("not poisoned");
     if macs.get(&label).is_some_and(|(i, _)| *i == id) {
         macs.remove(&label);
+        log(format_args!("mac {} gone", short(&label)));
     }
     drop(rx);
     held
@@ -254,6 +281,7 @@ async fn device(conn: quinn::Connection, mut tx: SendStream, rx: RecvStream, lab
     let Some(mac) = mac else { return Err(refuse(&conn, "offline")) };
     let Ok(Ok((mac_tx, mac_rx))) = tokio::time::timeout(WAIT, mac.open_bi()).await else { return Err(refuse(&conn, "offline")) };
     tx.write_all(&[OK]).await?;
+    log(format_args!("device {} joined mac {}", conn.remote_address().ip(), short(&label)));
     // Either end gone while the other is quiet: the device's connection closing (even after it finished sending),
     // or the Mac stopping its side.
     let mac_stopped = mac_tx.stopped();

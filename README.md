@@ -23,6 +23,21 @@ In Loom, Settings → Relay → Relay server: <token>@<this machine's address>:7
 
 The token keeps strangers from using your server for their own traffic. It doesn't protect what you send; Noise does that.
 
+## Deploy it
+
+Any machine with a public address and **inbound UDP** works: a small VPS, a Raspberry Pi with the port forwarded, a box you already have. Hosts that only pass HTTP or TCP (Cloud Run, Heroku, most serverless) can't carry it: it speaks QUIC, which is UDP.
+
+1. Make a token (`openssl rand -hex 16`) and put it in an env file, from [`deploy/relay.env.example`](deploy/relay.env.example). Keep that file private.
+2. Open **UDP 7348** in the server's firewall (and the cloud provider's security group, if it has one).
+3. Run it, one of two ways:
+   - **Docker:** `docker build -t loom-relay .`, then `docker run -d --name loom-relay --restart unless-stopped -p 7348:7348/udp --log-opt max-size=10m --log-opt max-file=3 --env-file relay.env loom-relay`. (Keep `LOOM_RELAY_ADDR` at port 7348 here, or change both sides of `-p` with it.)
+   - **systemd:** build it on the server (`cargo build --release`; the binary is `target/release/loom-relay`) and follow the steps at the top of [`deploy/loom-relay.service`](deploy/loom-relay.service).
+4. In Loom, Settings → Relay → Relay server: `<token>@<server address or name>:7348`. The page says when it's connected.
+
+Its log has a line per event (connections refused and why, Macs registering, devices joining), with addresses and a short key prefix. It never logs the token, or prints it at start. It stops cleanly on SIGTERM, so `docker stop` and `systemctl restart` tell everyone at once; Macs reconnect by themselves.
+
+The token is in the pairing link and QR code (a device needs it to reach the relay), so share those as you would the token, and change the token if one gets out: set a new one, restart, and re-enter it in Loom.
+
 ## How it works
 
 The wire is described at the top of [`src/lib.rs`](src/lib.rs). In short, over QUIC:
