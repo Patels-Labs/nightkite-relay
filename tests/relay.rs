@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! The relay with a fake Mac and fake devices, all on 127.0.0.1.
 
 use std::time::Duration;
