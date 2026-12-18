@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! `loom-relay`: set `LOOM_RELAY_TOKEN` (any 16+ characters; it keeps strangers off your server) and run it on a
 //! machine your Mac and phone can both reach. `LOOM_RELAY_ADDR` changes where it listens (UDP, default 0.0.0.0:7348; an address or a name, with a port).
 

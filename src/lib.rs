@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! loom-relay joins a Loom Mac and its paired devices when they can't reach each other directly. Both ends connect
 //! out to it; it copies bytes between them. Everything it carries is sealed end to end with Noise by the Mac and the
 //! device, so it can't read or change any of it. It keeps no state on disk and knows no accounts.
