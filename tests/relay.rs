@@ -3,14 +3,14 @@
 
 use std::time::Duration;
 
-use loom_relay::{PROVE, Server, join, register};
+use nightkite_relay::{PROVE, Server, join, register};
 
 const TOKEN: &str = "test-token-0123456789";
 
 async fn relay() -> Server {
-    let endpoint = quinn::Endpoint::server(loom_relay::server_config().unwrap(), "127.0.0.1:0".parse().unwrap()).unwrap();
+    let endpoint = quinn::Endpoint::server(nightkite_relay::server_config().unwrap(), "127.0.0.1:0".parse().unwrap()).unwrap();
     let port = endpoint.local_addr().unwrap().port();
-    tokio::spawn(loom_relay::serve(endpoint, TOKEN.into()));
+    tokio::spawn(nightkite_relay::serve(endpoint, TOKEN.into()));
     Server { token: TOKEN.into(), host: "127.0.0.1".into(), port }
 }
 
