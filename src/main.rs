@@ -40,10 +40,9 @@ async fn main() {
     }
 }
 
-/// `NIGHTKITE_RELAY_<name>`, or `LOOM_RELAY_<name>` from before the rename, so a server set up then needs no change.
-/// One left empty, as in the example file, counts as not set.
+/// `NIGHTKITE_RELAY_<name>`. One left empty, as in the example file, counts as not set.
 fn setting(name: &str) -> Option<String> {
-    ["NIGHTKITE", "LOOM"].iter().find_map(|p| std::env::var(format!("{p}_RELAY_{name}")).ok().filter(|v| !v.is_empty()))
+    std::env::var(format!("NIGHTKITE_RELAY_{name}")).ok().filter(|v| !v.is_empty())
 }
 
 /// Ctrl-C, or SIGTERM (what `docker stop` and systemd send).

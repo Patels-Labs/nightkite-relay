@@ -5,7 +5,7 @@
 //!
 //! # Wire
 //!
-//! QUIC, ALPN `loom-relay/1`. The relay's certificate is self-signed and never checked: QUIC needs TLS, and what
+//! QUIC, ALPN `nightkite-relay/1`. The relay's certificate is self-signed and never checked: QUIC needs TLS, and what
 //! matters is sealed inside it. Every client opens one stream and writes a preface: a role byte, then the relay's
 //! token (`u8 len | bytes`); a wrong token closes the connection.
 //!
@@ -33,8 +33,7 @@ use quinn::{RecvStream, SendStream};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub const DEFAULT_PORT: u16 = 7348;
-/// On the wire: the name from before the rename, kept so either end can be updated first.
-pub const ALPN: &[u8] = b"loom-relay/1";
+pub const ALPN: &[u8] = b"nightkite-relay/1";
 /// How a Mac proves it holds the key it registers under. The relay learns the Mac's public key and nothing else.
 pub const PROVE: &str = "Noise_XN_25519_ChaChaPoly_BLAKE2s";
 /// Pipes the relay may open to one Mac at once.
@@ -341,7 +340,7 @@ async fn splice(mut device_rx: RecvStream, mut device_tx: SendStream, mut mac_rx
 }
 
 pub fn server_config() -> io::Result<quinn::ServerConfig> {
-    let ck = rcgen::generate_simple_self_signed(vec!["loom-relay".into()]).map_err(io::Error::other)?;
+    let ck = rcgen::generate_simple_self_signed(vec!["nightkite-relay".into()]).map_err(io::Error::other)?;
     let key = rustls::pki_types::PrivatePkcs8KeyDer::from(ck.signing_key.serialize_der());
     let mut tls = rustls::ServerConfig::builder_with_provider(provider())
         .with_protocol_versions(&[&rustls::version::TLS13])
@@ -466,7 +465,7 @@ async fn connect(server: &Server, pipes: u32) -> io::Result<(quinn::Endpoint, qu
     let mut transport = transport();
     transport.max_concurrent_bidi_streams(pipes.into());
     config.transport_config(Arc::new(transport));
-    let connecting = endpoint.connect_with(config, addr, "loom-relay").map_err(io::Error::other)?;
+    let connecting = endpoint.connect_with(config, addr, "nightkite-relay").map_err(io::Error::other)?;
     let conn = tokio::time::timeout(WAIT, connecting)
         .await
         .map_err(|_| io::Error::other(format!("no answer from {}:{}", server.host, server.port)))?
