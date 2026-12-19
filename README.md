@@ -74,11 +74,6 @@ Then, on your phone with Wi-Fi off, open the paired Mac in Nightkite's app. The 
 
 It keeps no state, so updating is replacing the binary and restarting: `git pull` then `docker build` and `docker run` again, or `cargo build --release`, `install` and `systemctl restart nightkite-relay`. Macs reconnect by themselves within seconds.
 
-**From loom-relay** (its name before December 2026): stop the old one first, as both want UDP 7348. Your settings file works as it is.
-
-- **Docker:** `docker rm -f loom-relay`, then build and run as above.
-- **systemd:** `sudo systemctl disable --now loom-relay`, `sudo mv /etc/loom-relay.env /etc/nightkite-relay.env`, then install the new binary and unit as above.
-
 ### Setting it up with an AI agent
 
 If you'd rather not do this by hand, give an agent with access to your server (Claude Code, for example) this repository and the prompt below. It covers everything above.
