@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! loom-relay joins a Loom Mac and its paired devices when they can't reach each other directly. Both ends connect
+//! nightkite-relay joins a Nightkite Mac and its paired devices when they can't reach each other directly. Both ends connect
 //! out to it; it copies bytes between them. Everything it carries is sealed end to end with Noise by the Mac and the
 //! device, so it can't read or change any of it. It keeps no state on disk and knows no accounts.
 //!
@@ -12,7 +12,7 @@
 //! - **Mac** (`M`): proves it holds its key with Noise XN, the Mac as initiator (three messages, each
 //!   `u16 len (LE) | bytes`). Its public key is the label it waits under. The relay answers `k` and keeps the stream
 //!   open while the Mac is there. A newer registration under the same key replaces an older one (a Mac that changed
-//!   networks, or a Loom update handing over), and only the key's holder can make one.
+//!   networks, or a Nightkite update handing over), and only the key's holder can make one.
 //! - **Device** (`D`): writes the 32-byte public key of the Mac it wants. If that Mac is here, the relay opens a new
 //!   stream to it and answers `k`; from then on the device's stream and that one are a pipe. Otherwise it closes the
 //!   connection with the reason `offline`.
@@ -33,6 +33,7 @@ use quinn::{RecvStream, SendStream};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub const DEFAULT_PORT: u16 = 7348;
+/// On the wire: the name from before the rename, kept so either end can be updated first.
 pub const ALPN: &[u8] = b"loom-relay/1";
 /// How a Mac proves it holds the key it registers under. The relay learns the Mac's public key and nothing else.
 pub const PROVE: &str = "Noise_XN_25519_ChaChaPoly_BLAKE2s";
@@ -177,7 +178,7 @@ pub async fn serve(endpoint: quinn::Endpoint, token: String) {
 /// A broken stdout loses the line rather than stopping the relay.
 fn log(line: std::fmt::Arguments) {
     use std::io::Write;
-    let _ = writeln!(std::io::stdout(), "loom-relay: {line}");
+    let _ = writeln!(std::io::stdout(), "nightkite-relay: {line}");
 }
 
 /// For refusals that come in floods (the server full, too many hellos): at most one line a second.
