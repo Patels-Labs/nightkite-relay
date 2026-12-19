@@ -9,8 +9,8 @@ use std::net::{SocketAddr, ToSocketAddrs};
 async fn main() {
     let addr: SocketAddr = match setting("ADDR") {
         // An address and port, or a name and port (Fly's `fly-global-services:7348`).
-        Ok(a) => a.to_socket_addrs().ok().and_then(|mut all| all.next()).unwrap_or_else(|| fail(&format!("NIGHTKITE_RELAY_ADDR isn't an address and port: {a}"))),
-        Err(_) => SocketAddr::from(([0, 0, 0, 0], nightkite_relay::DEFAULT_PORT)),
+        Some(a) => a.to_socket_addrs().ok().and_then(|mut all| all.next()).unwrap_or_else(|| fail(&format!("NIGHTKITE_RELAY_ADDR isn't an address and port: {a}"))),
+        None => SocketAddr::from(([0, 0, 0, 0], nightkite_relay::DEFAULT_PORT)),
     };
     let token = setting("TOKEN").unwrap_or_default();
     if let Err(e) = nightkite_relay::check_token(&token) {
@@ -41,8 +41,9 @@ async fn main() {
 }
 
 /// `NIGHTKITE_RELAY_<name>`, or `LOOM_RELAY_<name>` from before the rename, so a server set up then needs no change.
-fn setting(name: &str) -> Result<String, std::env::VarError> {
-    std::env::var(format!("NIGHTKITE_RELAY_{name}")).or_else(|_| std::env::var(format!("LOOM_RELAY_{name}")))
+/// One left empty, as in the example file, counts as not set.
+fn setting(name: &str) -> Option<String> {
+    ["NIGHTKITE", "LOOM"].iter().find_map(|p| std::env::var(format!("{p}_RELAY_{name}")).ok().filter(|v| !v.is_empty()))
 }
 
 /// Ctrl-C, or SIGTERM (what `docker stop` and systemd send).
