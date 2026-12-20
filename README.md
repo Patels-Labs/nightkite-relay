@@ -6,6 +6,10 @@ Joins a [Nightkite](https://github.com/Patels-Labs/nightkite) Mac and its paired
 - **It keeps nothing.** No accounts, no database, no disk. Restart it whenever you like; Macs reconnect by themselves.
 - **It's yours.** Nightkite runs no public relay. Host this one on a small server, a Raspberry Pi, or a box you already have.
 
+> [!WARNING]
+> **This is alpha software, and so is the iPhone app it serves.** Run it at your own discretion: it isn't stable yet, and we can't take responsibility for problems you run into with it.
+> Until the iPhone app is released, Relay is greyed out in Nightkite's own builds: [build it yourself](https://github.com/Patels-Labs/nightkite#build-it-yourself) to try it.
+
 If your devices share a network, or you use Tailscale, you don't need this at all: they connect directly.
 
 ## Run it
