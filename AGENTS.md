@@ -36,6 +36,16 @@ Nightkite depends on this crate directly, as the submodule `core/nightkite-relay
 
 ## Pull requests
 
+**Read [CONTRIBUTING.md](CONTRIBUTING.md) before you commit or open a PR, and follow it.** It applies to PRs you open for someone. For you, that means:
+
+- **A person has to try the change before the PR is opened.** Tell them exactly what to run and what to look for, and wait. Never write that someone tested something unless they told you they did.
+- **For a change to the wire, the limits, what's logged or how it's set up, ask whether it's been discussed.** If it hasn't been, help them write the issue before you open a PR.
+- **If you change how it runs, measure a release build** and put the numbers in the PR. Never estimate them.
+- **Commit as you go**, one piece of work at a time, not the whole PR at the end.
+- **Write a short description for a person**: what changed, why, what was tested and what wasn't. Don't list files or retell the diff.
+
+And for the PR itself:
+
 - Work on a branch; `main` only takes PRs. Keep each PR to one thing.
 - **The title is a [Conventional Commit](https://www.conventionalcommits.org)**, because release-please writes the version and changelog from it: `feat: …`, `fix: …`, `feat!: …` for a breaking change, and `docs`, `chore`, `ci`, `refactor` or `test` for the rest.
 - Say what you ran and what you couldn't check.
